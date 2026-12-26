@@ -1,6 +1,6 @@
 # Chatterbox
 
-A WhatsApp-style live chat website for a portfolio. Enter your name, open a private chat, and watch messages arrive in real time.
+A cinematic live messenger for a portfolio. Enter your name, open a private chat, and watch messages arrive in real time.
 
 ## What it does
 

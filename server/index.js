@@ -17,13 +17,13 @@ const RATE_WINDOW_MS = 10_000
 const RATE_LIMIT = 12
 const TYPING_TTL_MS = 2500
 
-const PALETTE = ['#00a884', '#53bdeb', '#7f66ff', '#ff8a65', '#f06292', '#26a69a']
+const PALETTE = ['#e2b56a', '#6ecfbe', '#e39bb8', '#8eb4e8', '#f0a36b', '#c4b5fd']
 
 const DEMOS = [
   {
     id: 'demo-mira',
     name: 'Mira',
-    color: '#7f66ff',
+    color: '#6ecfbe',
     about: 'Designing the quiet details',
     replies: [
       'Got it. Send the next part whenever you are ready.',
@@ -34,7 +34,7 @@ const DEMOS = [
   {
     id: 'demo-leo',
     name: 'Leo',
-    color: '#53bdeb',
+    color: '#8eb4e8',
     about: 'Usually around after hours',
     replies: [
       'Heard. I will look at this in a minute.',
@@ -45,7 +45,7 @@ const DEMOS = [
   {
     id: 'demo-nova',
     name: 'Nova',
-    color: '#f06292',
+    color: '#e39bb8',
     about: 'Shipping small things daily',
     replies: [
       'Noted. I saved that.',

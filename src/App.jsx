@@ -56,10 +56,22 @@ function Ticks({ status }) {
   )
 }
 
+function Atmosphere() {
+  return (
+    <div className="atmosphere" aria-hidden="true">
+      <div className="orb orb-gold" />
+      <div className="orb orb-mint" />
+      <div className="orb orb-rose" />
+      <div className="grain" />
+      <div className="vignette" />
+    </div>
+  )
+}
+
 function Welcome({ palette, connected, error, onJoin }) {
   const saved = loadProfile()
   const [name, setName] = useState(saved?.name ?? '')
-  const [color, setColor] = useState(saved?.color ?? palette[0] ?? '#00a884')
+  const [color, setColor] = useState(saved?.color ?? palette[0] ?? '#e2b56a')
 
   useEffect(() => {
     if (palette.length && !palette.includes(color)) setColor(palette[0])
@@ -71,27 +83,32 @@ function Welcome({ palette, connected, error, onJoin }) {
   }
 
   return (
-    <main className="welcome">
-      <header className="welcome-bar">
-        <strong>Chatterbox</strong>
-      </header>
-      <section className="welcome-card">
-        <div className="welcome-copy">
-          <div className="welcome-mark">CB</div>
-          <h1>Live chat</h1>
-          <p>Message people privately, the way you would in a messenger. Open a second tab with another name to try a live conversation.</p>
+    <main className="join">
+      <section className="join-card">
+        <div className="join-copy">
+          <p className="eyebrow">
+            <span className={`live-dot ${connected ? 'on' : ''}`} />
+            {connected ? 'Chats are open' : 'Connecting'}
+          </p>
+          <h1>
+            Chatterbox
+            <em>Live</em>
+          </h1>
+          <p className="lede">
+            A late-night messenger for private conversations. Pick a name, choose a color, and start chatting.
+          </p>
         </div>
         <form onSubmit={submit}>
-          <label htmlFor="display-name">Your name</label>
+          <label htmlFor="display-name">What should people call you?</label>
           <input
             id="display-name"
             maxLength={24}
-            placeholder="Enter your name"
+            placeholder="Your name"
             value={name}
             onChange={(event) => setName(event.target.value)}
           />
           <div className="swatches" role="group" aria-label="Profile color">
-            {(palette.length ? palette : ['#00a884']).map((swatch) => (
+            {(palette.length ? palette : ['#e2b56a']).map((swatch) => (
               <button
                 key={swatch}
                 type="button"
@@ -104,10 +121,11 @@ function Welcome({ palette, connected, error, onJoin }) {
             ))}
           </div>
           {error ? <p className="form-error">{error}</p> : null}
-          <button className="primary" type="submit" disabled={!connected || name.trim().length < 2}>
+          <button className="enter" type="submit" disabled={!connected || name.trim().length < 2}>
             {connected ? 'Start chatting' : 'Connecting…'}
           </button>
         </form>
+        <p className="hint">Open a second tab with another name to try a live conversation.</p>
       </section>
     </main>
   )
@@ -268,9 +286,8 @@ function Thread({ chat }) {
     return (
       <section className="thread empty-thread">
         <div>
-          <div className="welcome-mark">CB</div>
-          <h2>Chatterbox for web</h2>
-          <p>Select a chat to start messaging. Your conversations stay private to the two people in them.</p>
+          <h2>Chatterbox Live</h2>
+          <p>Select a chat to start messaging. Each conversation stays between the two people in it.</p>
         </div>
       </section>
     )
@@ -349,12 +366,19 @@ function Messenger({ chat }) {
 
 export default function App() {
   const chat = useChat()
-  return chat.you ? <Messenger chat={chat} /> : (
-    <Welcome
-      palette={chat.palette}
-      connected={chat.connected}
-      error={chat.error}
-      onJoin={chat.join}
-    />
+  return (
+    <>
+      <Atmosphere />
+      {chat.you ? (
+        <Messenger chat={chat} />
+      ) : (
+        <Welcome
+          palette={chat.palette}
+          connected={chat.connected}
+          error={chat.error}
+          onJoin={chat.join}
+        />
+      )}
+    </>
   )
 }
