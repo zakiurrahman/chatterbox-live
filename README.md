@@ -5,13 +5,16 @@ An immersive live chat room built as a portfolio piece. Pick a name, step into a
 ## What it does
 
 - Four rooms with their own tone: The Lobby, Studio Floor, After Hours, and Build Log
-- Live messages over WebSockets, including join and leave notes
+- Live messages over WebSockets
 - Presence, typing indicators, and emoji reactions
 - A cinematic join screen and a layout that collapses cleanly on phones
 
 ## Run it
 
+Run these commands from the project folder, `repos/chatterbox-live`, not from the workspace root.
+
 ```bash
+cd repos/chatterbox-live
 npm install
 npm run dev
 ```
