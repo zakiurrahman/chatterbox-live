@@ -56,6 +56,16 @@ function cleanUsername(raw) {
   return /^[a-z0-9_]{3,20}$/.test(username) ? username : null
 }
 
+function cleanEmail(raw) {
+  const email = String(raw ?? '').trim().toLowerCase()
+  if (email.length < 6 || email.length > 254) return null
+  return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) ? email : null
+}
+
+function cleanLogin(raw) {
+  return cleanUsername(raw) || cleanEmail(raw)
+}
+
 function cleanPassword(raw) {
   const password = String(raw ?? '')
   return password.length >= 8 && password.length <= 128 ? password : null
@@ -123,6 +133,7 @@ function publicPerson(person) {
   return {
     id: person.id,
     username: person.username,
+    email: person.email || '',
     name: person.name,
     color: person.color,
     about: person.about || `@${person.username}`,
@@ -275,10 +286,15 @@ app.get('/api/me', (req, res) => {
 
 app.post('/api/signup', (req, res) => {
   const username = cleanUsername(req.body?.username)
+  const email = cleanEmail(req.body?.email)
   const name = cleanName(req.body?.name)
   const password = cleanPassword(req.body?.password)
   if (!username) {
     res.status(400).json({ error: 'Use a username with 3 to 20 letters, numbers, or underscores.' })
+    return
+  }
+  if (!email) {
+    res.status(400).json({ error: 'Enter a valid email address.' })
     return
   }
   if (!name) {
@@ -293,6 +309,7 @@ app.post('/api/signup', (req, res) => {
   try {
     const account = accounts.createAccount({
       username,
+      email,
       name,
       color: cleanColor(req.body?.color),
       password,
@@ -310,12 +327,12 @@ app.post('/api/login', (req, res) => {
     res.status(429).json({ error: 'Too many login attempts. Try again in a few minutes.' })
     return
   }
-  const username = cleanUsername(req.body?.username)
+  const identifier = cleanLogin(req.body?.username)
   const password = String(req.body?.password ?? '')
-  const account = username && password ? accounts.verifyLogin(username, password) : null
+  const account = identifier && password ? accounts.verifyLogin(identifier, password) : null
   if (!account) {
     noteLoginFailure(ip)
-    res.status(401).json({ error: 'Username or password is wrong.' })
+    res.status(401).json({ error: 'Username, email, or password is wrong.' })
     return
   }
   loginAttempts.delete(ip)
