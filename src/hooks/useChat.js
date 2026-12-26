@@ -1,23 +1,10 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { io } from 'socket.io-client'
 
-const PROFILE_KEY = 'chatterbox.profile'
-const SESSION_KEY = 'chatterbox.session'
-
-export function loadProfile() {
-  try {
-    return JSON.parse(localStorage.getItem(PROFILE_KEY) || 'null')
-  } catch {
-    return null
-  }
-}
-
-function sessionId() {
-  const existing = sessionStorage.getItem(SESSION_KEY)
-  if (existing) return existing
-  const next = `user-${crypto.randomUUID()}`
-  sessionStorage.setItem(SESSION_KEY, next)
-  return next
+async function readJson(response) {
+  const payload = await response.json().catch(() => ({}))
+  if (!response.ok) throw new Error(payload.error || 'Something went quiet.')
+  return payload
 }
 
 export function useChat() {
@@ -33,6 +20,7 @@ export function useChat() {
   const [messages, setMessages] = useState([])
   const [typingPeerId, setTypingPeerId] = useState('')
   const [error, setError] = useState('')
+  const [booting, setBooting] = useState(true)
 
   useEffect(() => {
     openPeerRef.current = peer?.id ?? null
@@ -42,21 +30,37 @@ export function useChat() {
     youRef.current = you
   }, [you])
 
+  const resetChat = useCallback(() => {
+    setYou(null)
+    setChats([])
+    setContacts([])
+    setPeer(null)
+    setMessages([])
+    setTypingPeerId('')
+  }, [])
+
+  const reconnect = useCallback(() => {
+    const socket = socketRef.current
+    if (!socket) return
+    socket.disconnect()
+    socket.connect()
+  }, [])
+
   useEffect(() => {
-    const socket = io({ path: '/socket.io' })
+    const socket = io({ path: '/socket.io', withCredentials: true })
     socketRef.current = socket
 
-    socket.on('connect', () => {
+    socket.on('connect', async () => {
       setConnected(true)
-      const saved = (() => {
-        try {
-          return JSON.parse(sessionStorage.getItem('chatterbox.active') || 'null')
-        } catch {
-          return null
+      try {
+        const response = await fetch('/api/me', { credentials: 'include' })
+        const payload = await response.json().catch(() => ({}))
+        if (!payload.you) {
+          setYou(null)
+          setBooting(false)
         }
-      })()
-      if (saved?.name) {
-        socket.emit('chat:join', { ...saved, clientId: sessionId() })
+      } catch {
+        setBooting(false)
       }
     })
     socket.on('disconnect', () => setConnected(false))
@@ -66,6 +70,7 @@ export function useChat() {
       setChats(payload.chats ?? [])
       setContacts(payload.contacts ?? [])
       setError('')
+      setBooting(false)
     })
     socket.on('chat:directory', (payload) => {
       setChats(payload.chats ?? [])
@@ -110,12 +115,29 @@ export function useChat() {
     return () => socket.close()
   }, [])
 
-  const join = useCallback((profile) => {
-    const next = { ...profile, clientId: sessionId() }
-    localStorage.setItem(PROFILE_KEY, JSON.stringify({ name: profile.name, color: profile.color }))
-    sessionStorage.setItem('chatterbox.active', JSON.stringify({ name: profile.name, color: profile.color }))
-    socketRef.current?.emit('chat:join', next)
-  }, [])
+  const enter = useCallback(async (path, body) => {
+    setError('')
+    try {
+      await readJson(await fetch(path, {
+        method: 'POST',
+        credentials: 'include',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(body),
+      }))
+      reconnect()
+    } catch (err) {
+      setError(err.message)
+    }
+  }, [reconnect])
+
+  const signup = useCallback((profile) => enter('/api/signup', profile), [enter])
+  const login = useCallback((credentials) => enter('/api/login', credentials), [enter])
+
+  const logout = useCallback(async () => {
+    await fetch('/api/logout', { method: 'POST', credentials: 'include' })
+    resetChat()
+    reconnect()
+  }, [reconnect, resetChat])
 
   const openChat = useCallback((peerId) => {
     socketRef.current?.emit('chat:open', { peerId })
@@ -144,6 +166,7 @@ export function useChat() {
 
   return {
     connected,
+    booting,
     palette,
     you,
     chats,
@@ -152,7 +175,9 @@ export function useChat() {
     messages,
     typingLabel,
     error,
-    join,
+    signup,
+    login,
+    logout,
     openChat,
     closeChat,
     send,

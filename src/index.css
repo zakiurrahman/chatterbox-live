@@ -92,6 +92,22 @@ button { cursor: pointer; }
 
 .join, .app { position: relative; z-index: 1; }
 
+@media (min-width: 861px) {
+  .join-card.signup {
+    width: min(760px, 100%);
+    display: grid;
+    grid-template-columns: 0.85fr 1.15fr;
+    gap: 8px 28px;
+    align-items: center;
+  }
+  .join-card.signup .join-copy { grid-column: 1; grid-row: 1 / span 3; }
+  .join-card.signup .auth-switch,
+  .join-card.signup form,
+  .join-card.signup .hint { grid-column: 2; }
+  .join-card.signup h1 { font-size: clamp(3rem, 6vw, 4.2rem); }
+  .join-card.signup .lede { margin-bottom: 0; }
+}
+
 .join {
   min-height: 100dvh;
   display: grid;
@@ -156,6 +172,38 @@ button { cursor: pointer; }
 .lede { margin: 18px 0 28px; line-height: 1.55; }
 
 .join-card form { display: grid; gap: 12px; }
+
+.join-card label { font-size: 0.92rem; }
+
+.auth-switch {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+  margin: 0 0 16px;
+}
+
+.auth-switch button {
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: transparent;
+  color: var(--muted);
+  padding: 8px 12px;
+}
+
+.auth-switch button.selected {
+  background: rgba(226, 181, 106, 0.14);
+  border-color: rgba(226, 181, 106, 0.35);
+  color: var(--cream);
+}
+
+.side-actions {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  flex: none;
+}
+
+.ghost, .back { white-space: nowrap; }
 
 .join-card input, .search input, .composer textarea {
   width: 100%;
@@ -407,6 +455,9 @@ button { cursor: pointer; }
 }
 
 @media (max-width: 860px) {
+  .side-head { flex-wrap: wrap; }
+  .side-actions { width: 100%; justify-content: flex-end; }
+
   .app {
     grid-template-columns: 1fr;
     padding: 10px;
@@ -442,12 +493,25 @@ button { cursor: pointer; }
     grid-template-columns: 0.9fr 1.1fr;
     gap: 6px 22px;
     align-items: center;
+    overflow: auto;
+  }
+  .join-card.signup {
+    width: min(520px, 100%);
+    grid-template-columns: 1fr;
+  }
+  .join-card.signup .join-copy,
+  .join-card.signup .auth-switch,
+  .join-card.signup form,
+  .join-card.signup .hint {
+    grid-column: 1;
+    grid-row: auto;
   }
   .join-copy {
     grid-column: 1;
     grid-row: 1 / span 2;
     align-self: center;
   }
+  .join-card .auth-switch,
   .join-card form,
   .join-card .hint {
     grid-column: 2;

@@ -5,10 +5,12 @@ import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import express from 'express'
 import { Server } from 'socket.io'
+import { createAccountStore } from './accounts.js'
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
 const ROOT = path.join(__dirname, '..')
 const DIST = path.join(ROOT, 'dist')
+const STORE = path.join(ROOT, 'data', 'chatterbox.json')
 const PORT = Number(process.env.PORT) || 3001
 const MAX_MESSAGES = 200
 const MAX_TEXT = 2000
@@ -16,50 +18,29 @@ const MAX_NAME = 24
 const RATE_WINDOW_MS = 10_000
 const RATE_LIMIT = 12
 const TYPING_TTL_MS = 2500
+const LOGIN_WINDOW_MS = 10 * 60_000
+const LOGIN_LIMIT = 8
+const COOKIE = 'cb_session'
 
 const PALETTE = ['#e2b56a', '#6ecfbe', '#e39bb8', '#8eb4e8', '#f0a36b', '#c4b5fd']
 
-const DEMOS = [
-  {
-    id: 'demo-mira',
-    name: 'Mira',
-    color: '#6ecfbe',
-    about: 'Designing the quiet details',
-    replies: [
-      'Got it. Send the next part whenever you are ready.',
-      'That reads clearly. I would keep the spacing a little tighter on mobile.',
-      'Nice. I am here if you want to keep going.',
-    ],
-  },
-  {
-    id: 'demo-leo',
-    name: 'Leo',
-    color: '#8eb4e8',
-    about: 'Usually around after hours',
-    replies: [
-      'Heard. I will look at this in a minute.',
-      'Makes sense. Want me to check the other screen too?',
-      'Okay. Talk soon.',
-    ],
-  },
-  {
-    id: 'demo-nova',
-    name: 'Nova',
-    color: '#e39bb8',
-    about: 'Shipping small things daily',
-    replies: [
-      'Noted. I saved that.',
-      'Good call. Let me know when it is ready to try.',
-      'On it.',
-    ],
-  },
-]
-
-const demoById = new Map(DEMOS.map((demo) => [demo.id, demo]))
-const users = new Map()
+const accounts = createAccountStore(STORE)
+const presence = new Map()
 const sockets = new Map()
 const chats = new Map()
 const typing = new Map()
+const loginAttempts = new Map()
+
+for (const chat of accounts.loadChats()) {
+  if (chat?.id && Array.isArray(chat.members) && Array.isArray(chat.messages)) {
+    chats.set(chat.id, {
+      id: chat.id,
+      members: chat.members,
+      messages: chat.messages.slice(-MAX_MESSAGES),
+      reads: chat.reads && typeof chat.reads === 'object' ? chat.reads : {},
+    })
+  }
+}
 
 function cleanName(raw) {
   const name = String(raw ?? '')
@@ -68,6 +49,16 @@ function cleanName(raw) {
     .trim()
     .slice(0, MAX_NAME)
   return name.length >= 2 ? name : null
+}
+
+function cleanUsername(raw) {
+  const username = String(raw ?? '').trim().toLowerCase()
+  return /^[a-z0-9_]{3,20}$/.test(username) ? username : null
+}
+
+function cleanPassword(raw) {
+  const password = String(raw ?? '')
+  return password.length >= 8 && password.length <= 128 ? password : null
 }
 
 function cleanText(raw) {
@@ -91,24 +82,57 @@ function chatKey(a, b) {
   return [a, b].sort().join(':')
 }
 
+function cookieValue(header, name) {
+  for (const part of String(header ?? '').split(';')) {
+    const [key, ...rest] = part.trim().split('=')
+    if (key === name) return decodeURIComponent(rest.join('='))
+  }
+  return ''
+}
+
+function sessionFromRequest(req) {
+  return accounts.readSession(cookieValue(req.headers.cookie, COOKIE))
+}
+
+function setSessionCookie(res, token) {
+  res.setHeader(
+    'Set-Cookie',
+    `${COOKIE}=${encodeURIComponent(token)}; HttpOnly; Path=/; SameSite=Lax; Max-Age=${accounts.sessionMaxAge}`,
+  )
+}
+
+function clearSessionCookie(res) {
+  res.setHeader('Set-Cookie', `${COOKIE}=; HttpOnly; Path=/; SameSite=Lax; Max-Age=0`)
+}
+
+function tooManyLogins(ip) {
+  const now = Date.now()
+  const recent = (loginAttempts.get(ip) ?? []).filter((stamp) => now - stamp < LOGIN_WINDOW_MS)
+  loginAttempts.set(ip, recent)
+  return recent.length >= LOGIN_LIMIT
+}
+
+function noteLoginFailure(ip) {
+  const recent = loginAttempts.get(ip) ?? []
+  recent.push(Date.now())
+  loginAttempts.set(ip, recent)
+}
+
 function publicPerson(person) {
+  const live = presence.get(person.id)
   return {
     id: person.id,
+    username: person.username,
     name: person.name,
     color: person.color,
-    about: person.about ?? '',
-    online: Boolean(person.online),
-    demo: Boolean(person.demo),
+    about: person.about || `@${person.username}`,
+    online: Boolean(live?.socketIds.size),
   }
 }
 
 function personById(id) {
-  if (demoById.has(id)) {
-    return { ...demoById.get(id), online: true, demo: true }
-  }
-  const user = users.get(id)
-  if (!user) return null
-  return { ...user, online: Boolean(user.socketId), demo: false }
+  const account = accounts.findById(id)
+  return account ? publicPerson(account) : null
 }
 
 function getChat(a, b) {
@@ -119,11 +143,16 @@ function getChat(a, b) {
   return chats.get(id)
 }
 
+function persistChats() {
+  accounts.saveChats([...chats.values()])
+}
+
 function pushMessage(chat, message) {
   chat.messages.push(message)
   if (chat.messages.length > MAX_MESSAGES) {
     chat.messages.splice(0, chat.messages.length - MAX_MESSAGES)
   }
+  persistChats()
   return message
 }
 
@@ -143,7 +172,7 @@ function chatPreview(chat, userId) {
   if (!peer) return null
   return {
     id: chat.id,
-    peer: publicPerson(peer),
+    peer,
     lastText: last?.text ?? '',
     lastAt: last?.createdAt ?? 0,
     lastAuthorId: last?.authorId ?? '',
@@ -160,73 +189,36 @@ function chatsFor(userId) {
 }
 
 function contactsFor(userId) {
-  const people = [
-    ...DEMOS.map((demo) => publicPerson({ ...demo, online: true, demo: true })),
-    ...[...users.values()]
-      .filter((user) => user.id !== userId && user.socketId)
-      .map((user) => publicPerson({ ...user, online: true })),
-  ]
-  return people.sort((a, b) => a.name.localeCompare(b.name))
+  return accounts
+    .listAccounts()
+    .filter((account) => account.id !== userId)
+    .map((account) => publicPerson(account))
+    .sort((a, b) => a.name.localeCompare(b.name))
 }
 
 function emitToUser(userId, event, payload) {
-  const user = users.get(userId)
-  if (user?.socketId) io.to(user.socketId).emit(event, payload)
+  const live = presence.get(userId)
+  if (!live) return
+  for (const socketId of live.socketIds) io.to(socketId).emit(event, payload)
 }
 
 function broadcastDirectory() {
-  for (const user of users.values()) {
-    if (!user.socketId) continue
-    emitToUser(user.id, 'chat:directory', {
-      chats: chatsFor(user.id),
-      contacts: contactsFor(user.id),
+  for (const [userId, live] of presence) {
+    if (!live.socketIds.size) continue
+    emitToUser(userId, 'chat:directory', {
+      chats: chatsFor(userId),
+      contacts: contactsFor(userId),
     })
   }
 }
 
-function seedStarterChats(user) {
-  const mira = getChat(user.id, 'demo-mira')
-  if (!mira.messages.length) {
-    const now = Date.now()
-    pushMessage(mira, {
-      id: crypto.randomUUID(),
-      chatId: mira.id,
-      authorId: 'demo-mira',
-      text: 'Hey, are you free for a quick chat later?',
-      createdAt: now - 18 * 60_000,
-      status: 'read',
-    })
-    pushMessage(mira, {
-      id: crypto.randomUUID(),
-      chatId: mira.id,
-      authorId: user.id,
-      text: 'Yes. Message me here whenever you want.',
-      createdAt: now - 16 * 60_000,
-      status: 'read',
-    })
-    mira.reads[user.id] = now
-    mira.reads['demo-mira'] = now
-  }
-
-  const leo = getChat(user.id, 'demo-leo')
-  if (!leo.messages.length) {
-    const now = Date.now()
-    pushMessage(leo, {
-      id: crypto.randomUUID(),
-      chatId: leo.id,
-      authorId: 'demo-leo',
-      text: 'Open a second tab with another name if you want to try a live conversation.',
-      createdAt: now - 7 * 60_000,
-      status: 'delivered',
-    })
-  }
-}
-
-function rateLimited(user) {
+function rateLimited(userId) {
+  const live = presence.get(userId)
+  if (!live) return true
   const now = Date.now()
-  user.sentAt = user.sentAt.filter((stamp) => now - stamp < RATE_WINDOW_MS)
-  if (user.sentAt.length >= RATE_LIMIT) return true
-  user.sentAt.push(now)
+  live.sentAt = live.sentAt.filter((stamp) => now - stamp < RATE_WINDOW_MS)
+  if (live.sentAt.length >= RATE_LIMIT) return true
+  live.sentAt.push(now)
   return false
 }
 
@@ -234,10 +226,107 @@ function typingKey(chatId, userId) {
   return `${chatId}:${userId}`
 }
 
+function attachSocket(socket, account) {
+  const previousId = sockets.get(socket.id)
+  if (previousId && previousId !== account.id) detachSocket(socket)
+
+  let live = presence.get(account.id)
+  if (!live) {
+    live = { socketIds: new Set(), sentAt: [] }
+    presence.set(account.id, live)
+  }
+  live.socketIds.add(socket.id)
+  sockets.set(socket.id, account.id)
+
+  socket.emit('chat:ready', {
+    you: publicPerson(account),
+    chats: chatsFor(account.id),
+    contacts: contactsFor(account.id),
+  })
+  broadcastDirectory()
+}
+
+function detachSocket(socket) {
+  const userId = sockets.get(socket.id)
+  sockets.delete(socket.id)
+  if (!userId) return
+  const live = presence.get(userId)
+  live?.socketIds.delete(socket.id)
+  if (live && live.socketIds.size === 0) presence.delete(userId)
+  broadcastDirectory()
+}
+
 const app = express()
 app.disable('x-powered-by')
+app.use(express.json({ limit: '16kb' }))
+
 app.get('/api/health', (_req, res) => {
-  res.json({ ok: true, online: [...users.values()].filter((user) => user.socketId).length })
+  res.json({
+    ok: true,
+    online: [...presence.values()].filter((live) => live.socketIds.size).length,
+    accounts: accounts.listAccounts().length,
+  })
+})
+
+app.get('/api/me', (req, res) => {
+  const account = sessionFromRequest(req)
+  res.json({ you: account ? publicPerson(account) : null, palette: PALETTE })
+})
+
+app.post('/api/signup', (req, res) => {
+  const username = cleanUsername(req.body?.username)
+  const name = cleanName(req.body?.name)
+  const password = cleanPassword(req.body?.password)
+  if (!username) {
+    res.status(400).json({ error: 'Use a username with 3 to 20 letters, numbers, or underscores.' })
+    return
+  }
+  if (!name) {
+    res.status(400).json({ error: 'Use a display name with at least 2 characters.' })
+    return
+  }
+  if (!password) {
+    res.status(400).json({ error: 'Use a password with at least 8 characters.' })
+    return
+  }
+
+  try {
+    const account = accounts.createAccount({
+      username,
+      name,
+      color: cleanColor(req.body?.color),
+      password,
+    })
+    setSessionCookie(res, accounts.createSession(account.id))
+    res.status(201).json({ you: publicPerson(account) })
+  } catch (error) {
+    res.status(error.status || 500).json({ error: error.message || 'Could not create that account.' })
+  }
+})
+
+app.post('/api/login', (req, res) => {
+  const ip = req.ip || 'unknown'
+  if (tooManyLogins(ip)) {
+    res.status(429).json({ error: 'Too many login attempts. Try again in a few minutes.' })
+    return
+  }
+  const username = cleanUsername(req.body?.username)
+  const password = String(req.body?.password ?? '')
+  const account = username && password ? accounts.verifyLogin(username, password) : null
+  if (!account) {
+    noteLoginFailure(ip)
+    res.status(401).json({ error: 'Username or password is wrong.' })
+    return
+  }
+  loginAttempts.delete(ip)
+  setSessionCookie(res, accounts.createSession(account.id))
+  res.json({ you: publicPerson(account) })
+})
+
+app.post('/api/logout', (req, res) => {
+  accounts.deleteSession(cookieValue(req.headers.cookie, COOKIE))
+  clearSessionCookie(res)
+  res.json({ ok: true })
 })
 
 if (fs.existsSync(DIST)) {
@@ -249,61 +338,28 @@ if (fs.existsSync(DIST)) {
 
 const server = http.createServer(app)
 const io = new Server(server, {
-  cors: { origin: true },
+  cors: { origin: true, credentials: true },
 })
 
 io.on('connection', (socket) => {
   socket.emit('chat:hello', { palette: PALETTE })
-
-  socket.on('chat:join', (payload = {}) => {
-    const name = cleanName(payload.name)
-    const clientId = cleanId(payload.clientId) || `user-${crypto.randomUUID()}`
-    if (!name) {
-      socket.emit('chat:error', { message: 'Use a name with at least 2 characters.' })
-      return
-    }
-    if (demoById.has(clientId)) {
-      socket.emit('chat:error', { message: 'That name is reserved. Try another one.' })
-      return
-    }
-
-    const existing = users.get(clientId)
-    if (existing?.socketId && existing.socketId !== socket.id) {
-      io.sockets.sockets.get(existing.socketId)?.disconnect(true)
-    }
-
-    const user = {
-      id: clientId,
-      name,
-      color: cleanColor(payload.color),
-      about: 'Available',
-      socketId: socket.id,
-      sentAt: existing?.sentAt ?? [],
-    }
-    users.set(clientId, user)
-    sockets.set(socket.id, clientId)
-    seedStarterChats(user)
-
-    socket.emit('chat:ready', {
-      you: publicPerson({ ...user, online: true }),
-      chats: chatsFor(user.id),
-      contacts: contactsFor(user.id),
-    })
-    broadcastDirectory()
-  })
+  const account = accounts.readSession(cookieValue(socket.handshake.headers.cookie, COOKIE))
+  if (account) attachSocket(socket, account)
 
   socket.on('chat:open', (payload = {}) => {
     const userId = sockets.get(socket.id)
     const peerId = cleanId(payload.peerId)
-    const user = userId ? users.get(userId) : null
+    const user = userId ? personById(userId) : null
     const peer = peerId ? personById(peerId) : null
     if (!user || !peer || peer.id === user.id) return
 
     const chat = getChat(user.id, peer.id)
     chat.reads[user.id] = Date.now()
+    let changed = false
     for (const message of chat.messages) {
       if (message.authorId !== user.id && message.status !== 'read') {
         message.status = 'read'
+        changed = true
         emitToUser(message.authorId, 'chat:status', {
           chatId: chat.id,
           messageId: message.id,
@@ -311,10 +367,11 @@ io.on('connection', (socket) => {
         })
       }
     }
+    if (changed) persistChats()
 
     socket.emit('chat:thread', {
       chatId: chat.id,
-      peer: publicPerson(peer),
+      peer,
       messages: chat.messages,
     })
     emitToUser(user.id, 'chat:directory', {
@@ -325,19 +382,19 @@ io.on('connection', (socket) => {
 
   socket.on('chat:send', (payload = {}) => {
     const userId = sockets.get(socket.id)
-    const user = userId ? users.get(userId) : null
+    const user = userId ? personById(userId) : null
     const peerId = cleanId(payload.peerId)
     const peer = peerId ? personById(peerId) : null
     const text = cleanText(payload.text)
     if (!user || !peer || peer.id === user.id || !text) return
-    if (rateLimited(user)) {
+    if (rateLimited(user.id)) {
       socket.emit('chat:error', { message: 'Slow down a little. The chat can keep up.' })
       return
     }
 
     const chat = getChat(user.id, peer.id)
     typing.delete(typingKey(chat.id, user.id))
-    const delivered = peer.demo || Boolean(users.get(peer.id)?.socketId)
+    const delivered = Boolean(presence.get(peer.id)?.socketIds.size)
     const message = pushMessage(chat, {
       id: crypto.randomUUID(),
       chatId: chat.id,
@@ -347,59 +404,30 @@ io.on('connection', (socket) => {
       status: delivered ? 'delivered' : 'sent',
     })
     chat.reads[user.id] = message.createdAt
+    persistChats()
 
     emitToUser(user.id, 'chat:message', message)
-    if (!peer.demo) {
-      emitToUser(peer.id, 'chat:message', message)
-      emitToUser(peer.id, 'chat:typing', { chatId: chat.id, peerId: user.id, isTyping: false })
-    }
+    emitToUser(peer.id, 'chat:message', message)
+    emitToUser(peer.id, 'chat:typing', { chatId: chat.id, peerId: user.id, isTyping: false })
     broadcastDirectory()
-
-    if (peer.demo) {
-      const demo = demoById.get(peer.id)
-      const replyText = demo.replies[chat.messages.length % demo.replies.length]
-      setTimeout(() => {
-        if (!users.get(user.id)?.socketId) return
-        const reply = pushMessage(chat, {
-          id: crypto.randomUUID(),
-          chatId: chat.id,
-          authorId: peer.id,
-          text: replyText,
-          createdAt: Date.now(),
-          status: 'delivered',
-        })
-        emitToUser(user.id, 'chat:typing', { chatId: chat.id, peerId: peer.id, isTyping: false })
-        emitToUser(user.id, 'chat:message', reply)
-        broadcastDirectory()
-      }, 1100)
-      emitToUser(user.id, 'chat:typing', { chatId: chat.id, peerId: peer.id, isTyping: true })
-    }
   })
 
   socket.on('chat:typing', (payload = {}) => {
     const userId = sockets.get(socket.id)
-    const user = userId ? users.get(userId) : null
     const peerId = cleanId(payload.peerId)
-    if (!user || !peerId || demoById.has(peerId)) return
-    const chat = getChat(user.id, peerId)
-    const key = typingKey(chat.id, user.id)
+    if (!userId || !peerId || !personById(peerId)) return
+    const chat = getChat(userId, peerId)
+    const key = typingKey(chat.id, userId)
     if (payload.isTyping) typing.set(key, Date.now())
     else typing.delete(key)
     emitToUser(peerId, 'chat:typing', {
       chatId: chat.id,
-      peerId: user.id,
+      peerId: userId,
       isTyping: Boolean(payload.isTyping),
     })
   })
 
-  socket.on('disconnect', () => {
-    const userId = sockets.get(socket.id)
-    sockets.delete(socket.id)
-    if (!userId) return
-    const user = users.get(userId)
-    if (user?.socketId === socket.id) user.socketId = null
-    broadcastDirectory()
-  })
+  socket.on('disconnect', () => detachSocket(socket))
 })
 
 setInterval(() => {
