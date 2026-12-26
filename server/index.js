@@ -11,90 +11,55 @@ const ROOT = path.join(__dirname, '..')
 const DIST = path.join(ROOT, 'dist')
 const PORT = Number(process.env.PORT) || 3001
 const MAX_MESSAGES = 200
-const MAX_TEXT = 1000
+const MAX_TEXT = 2000
 const MAX_NAME = 24
 const RATE_WINDOW_MS = 10_000
-const RATE_LIMIT = 8
-const TYPING_TTL_MS = 2200
+const RATE_LIMIT = 12
+const TYPING_TTL_MS = 2500
 
-const PALETTE = ['#e2b56a', '#6ecfbe', '#e39bb8', '#8eb4e8', '#f0a36b', '#c4b5fd']
+const PALETTE = ['#00a884', '#53bdeb', '#7f66ff', '#ff8a65', '#f06292', '#26a69a']
 
-const ROOMS = [
+const DEMOS = [
   {
-    id: 'lobby',
-    name: 'The Lobby',
-    topic: 'Drop in. Say hello. Stay a while.',
-    accent: '#e2b56a',
+    id: 'demo-mira',
+    name: 'Mira',
+    color: '#7f66ff',
+    about: 'Designing the quiet details',
+    replies: [
+      'Got it. Send the next part whenever you are ready.',
+      'That reads clearly. I would keep the spacing a little tighter on mobile.',
+      'Nice. I am here if you want to keep going.',
+    ],
   },
   {
-    id: 'studio',
-    name: 'Studio Floor',
-    topic: 'Work in progress, process, and craft.',
-    accent: '#6ecfbe',
+    id: 'demo-leo',
+    name: 'Leo',
+    color: '#53bdeb',
+    about: 'Usually around after hours',
+    replies: [
+      'Heard. I will look at this in a minute.',
+      'Makes sense. Want me to check the other screen too?',
+      'Okay. Talk soon.',
+    ],
   },
   {
-    id: 'afterhours',
-    name: 'After Hours',
-    topic: 'Late thoughts, music, and nothing urgent.',
-    accent: '#e39bb8',
-  },
-  {
-    id: 'build',
-    name: 'Build Log',
-    topic: 'What shipped, what broke, what you learned.',
-    accent: '#8eb4e8',
+    id: 'demo-nova',
+    name: 'Nova',
+    color: '#f06292',
+    about: 'Shipping small things daily',
+    replies: [
+      'Noted. I saved that.',
+      'Good call. Let me know when it is ready to try.',
+      'On it.',
+    ],
   },
 ]
 
-const roomIds = new Set(ROOMS.map((room) => room.id))
-
-function seed(roomId, author, color, text, minutesAgo) {
-  return {
-    id: crypto.randomUUID(),
-    roomId,
-    kind: 'chat',
-    author,
-    color,
-    text,
-    createdAt: Date.now() - minutesAgo * 60_000,
-    reactions: {},
-    seeded: true,
-  }
-}
-
-const rooms = new Map(
-  ROOMS.map((room) => [
-    room.id,
-    {
-      ...room,
-      messages: [],
-      typing: new Map(),
-    },
-  ]),
-)
-
-rooms.get('lobby').messages.push(
-  seed('lobby', 'Mira', '#6ecfbe', 'Welcome in. This room is live — open a second tab if you want to talk to yourself.', 42),
-  seed('lobby', 'Leo', '#8eb4e8', 'I came for the quiet lobby light. Stayed for the conversation.', 28),
-  seed('lobby', 'Nova', '#e39bb8', 'Anyone else treating this like a late studio hangout?', 11),
-)
-
-rooms.get('studio').messages.push(
-  seed('studio', 'Mira', '#6ecfbe', 'Working on a type scale that still feels human at 320px.', 36),
-  seed('studio', 'Nova', '#e39bb8', 'Show the drafts. Unfinished work belongs on the floor.', 19),
-)
-
-rooms.get('afterhours').messages.push(
-  seed('afterhours', 'Leo', '#8eb4e8', 'Low lights, one good record, no deadlines in this room.', 54),
-  seed('afterhours', 'Mira', '#6ecfbe', 'If you are still here, you already made the right call.', 16),
-)
-
-rooms.get('build').messages.push(
-  seed('build', 'Nova', '#e39bb8', 'Shipped the join flow. Next is making the empty state feel like an invitation.', 47),
-  seed('build', 'Leo', '#8eb4e8', 'Broken once, learned twice. Leave the note here so it does not vanish.', 9),
-)
-
+const demoById = new Map(DEMOS.map((demo) => [demo.id, demo]))
 const users = new Map()
+const sockets = new Map()
+const chats = new Map()
+const typing = new Map()
 
 function cleanName(raw) {
   const name = String(raw ?? '')
@@ -117,55 +82,144 @@ function cleanColor(raw) {
   return PALETTE.includes(raw) ? raw : PALETTE[0]
 }
 
-function publicUser(user) {
+function cleanId(raw) {
+  const id = String(raw ?? '').trim()
+  return /^[a-zA-Z0-9:_-]{3,80}$/.test(id) ? id : null
+}
+
+function chatKey(a, b) {
+  return [a, b].sort().join(':')
+}
+
+function publicPerson(person) {
   return {
-    id: user.id,
-    name: user.name,
-    color: user.color,
-    roomId: user.roomId,
+    id: person.id,
+    name: person.name,
+    color: person.color,
+    about: person.about ?? '',
+    online: Boolean(person.online),
+    demo: Boolean(person.demo),
   }
 }
 
-function peopleIn(roomId) {
-  return [...users.values()].filter((user) => user.roomId === roomId).map(publicUser)
-}
-
-function typingIn(roomId) {
-  const room = rooms.get(roomId)
-  const now = Date.now()
-  const names = []
-  for (const [userId, entry] of room.typing) {
-    if (now - entry.at > TYPING_TTL_MS) {
-      room.typing.delete(userId)
-      continue
-    }
-    names.push(entry.name)
+function personById(id) {
+  if (demoById.has(id)) {
+    return { ...demoById.get(id), online: true, demo: true }
   }
-  return names
+  const user = users.get(id)
+  if (!user) return null
+  return { ...user, online: Boolean(user.socketId), demo: false }
 }
 
-function roomState(roomId) {
-  const room = rooms.get(roomId)
-  return {
-    room: {
-      id: room.id,
-      name: room.name,
-      topic: room.topic,
-      accent: room.accent,
-    },
-    messages: room.messages,
-    people: peopleIn(roomId),
-    typing: typingIn(roomId),
+function getChat(a, b) {
+  const id = chatKey(a, b)
+  if (!chats.has(id)) {
+    chats.set(id, { id, members: [a, b].sort(), messages: [], reads: {} })
   }
+  return chats.get(id)
 }
 
-function pushMessage(roomId, message) {
-  const room = rooms.get(roomId)
-  room.messages.push(message)
-  if (room.messages.length > MAX_MESSAGES) {
-    room.messages.splice(0, room.messages.length - MAX_MESSAGES)
+function pushMessage(chat, message) {
+  chat.messages.push(message)
+  if (chat.messages.length > MAX_MESSAGES) {
+    chat.messages.splice(0, chat.messages.length - MAX_MESSAGES)
   }
   return message
+}
+
+function lastMessage(chat) {
+  return chat.messages.at(-1) ?? null
+}
+
+function unreadFor(chat, userId) {
+  const readAt = chat.reads[userId] ?? 0
+  return chat.messages.filter((message) => message.authorId !== userId && message.createdAt > readAt).length
+}
+
+function chatPreview(chat, userId) {
+  const peerId = chat.members.find((id) => id !== userId)
+  const peer = personById(peerId)
+  const last = lastMessage(chat)
+  if (!peer) return null
+  return {
+    id: chat.id,
+    peer: publicPerson(peer),
+    lastText: last?.text ?? '',
+    lastAt: last?.createdAt ?? 0,
+    lastAuthorId: last?.authorId ?? '',
+    unread: unreadFor(chat, userId),
+  }
+}
+
+function chatsFor(userId) {
+  return [...chats.values()]
+    .filter((chat) => chat.members.includes(userId) && chat.messages.length)
+    .map((chat) => chatPreview(chat, userId))
+    .filter(Boolean)
+    .sort((a, b) => b.lastAt - a.lastAt)
+}
+
+function contactsFor(userId) {
+  const people = [
+    ...DEMOS.map((demo) => publicPerson({ ...demo, online: true, demo: true })),
+    ...[...users.values()]
+      .filter((user) => user.id !== userId && user.socketId)
+      .map((user) => publicPerson({ ...user, online: true })),
+  ]
+  return people.sort((a, b) => a.name.localeCompare(b.name))
+}
+
+function emitToUser(userId, event, payload) {
+  const user = users.get(userId)
+  if (user?.socketId) io.to(user.socketId).emit(event, payload)
+}
+
+function broadcastDirectory() {
+  for (const user of users.values()) {
+    if (!user.socketId) continue
+    emitToUser(user.id, 'chat:directory', {
+      chats: chatsFor(user.id),
+      contacts: contactsFor(user.id),
+    })
+  }
+}
+
+function seedStarterChats(user) {
+  const mira = getChat(user.id, 'demo-mira')
+  if (!mira.messages.length) {
+    const now = Date.now()
+    pushMessage(mira, {
+      id: crypto.randomUUID(),
+      chatId: mira.id,
+      authorId: 'demo-mira',
+      text: 'Hey, are you free for a quick chat later?',
+      createdAt: now - 18 * 60_000,
+      status: 'read',
+    })
+    pushMessage(mira, {
+      id: crypto.randomUUID(),
+      chatId: mira.id,
+      authorId: user.id,
+      text: 'Yes. Message me here whenever you want.',
+      createdAt: now - 16 * 60_000,
+      status: 'read',
+    })
+    mira.reads[user.id] = now
+    mira.reads['demo-mira'] = now
+  }
+
+  const leo = getChat(user.id, 'demo-leo')
+  if (!leo.messages.length) {
+    const now = Date.now()
+    pushMessage(leo, {
+      id: crypto.randomUUID(),
+      chatId: leo.id,
+      authorId: 'demo-leo',
+      text: 'Open a second tab with another name if you want to try a live conversation.',
+      createdAt: now - 7 * 60_000,
+      status: 'delivered',
+    })
+  }
 }
 
 function rateLimited(user) {
@@ -176,23 +230,14 @@ function rateLimited(user) {
   return false
 }
 
-function emitRoom(io, roomId, event, payload) {
-  io.to(roomId).emit(event, payload)
+function typingKey(chatId, userId) {
+  return `${chatId}:${userId}`
 }
 
 const app = express()
 app.disable('x-powered-by')
 app.get('/api/health', (_req, res) => {
-  res.json({ ok: true, rooms: ROOMS.length, online: users.size })
-})
-app.get('/api/rooms', (_req, res) => {
-  res.json(
-    ROOMS.map((room) => ({
-      ...room,
-      people: peopleIn(room.id).length,
-      lastMessage: rooms.get(room.id).messages.at(-1)?.text ?? '',
-    })),
-  )
+  res.json({ ok: true, online: [...users.values()].filter((user) => user.socketId).length })
 })
 
 if (fs.existsSync(DIST)) {
@@ -208,165 +253,159 @@ const io = new Server(server, {
 })
 
 io.on('connection', (socket) => {
-  socket.emit('chat:hello', {
-    rooms: ROOMS,
-    palette: PALETTE,
-  })
+  socket.emit('chat:hello', { palette: PALETTE })
 
   socket.on('chat:join', (payload = {}) => {
-    if (users.has(socket.id)) return
     const name = cleanName(payload.name)
-    const roomId = roomIds.has(payload.roomId) ? payload.roomId : 'lobby'
+    const clientId = cleanId(payload.clientId) || `user-${crypto.randomUUID()}`
     if (!name) {
       socket.emit('chat:error', { message: 'Use a name with at least 2 characters.' })
       return
     }
-
-    const user = {
-      id: socket.id,
-      name,
-      color: cleanColor(payload.color),
-      roomId,
-      sentAt: [],
-    }
-    users.set(socket.id, user)
-    socket.join(roomId)
-
-    socket.emit('chat:ready', {
-      you: publicUser(user),
-      ...roomState(roomId),
-      online: users.size,
-    })
-    emitRoom(io, roomId, 'chat:presence', {
-      people: peopleIn(roomId),
-      typing: typingIn(roomId),
-      online: users.size,
-    })
-    io.emit('chat:online', { online: users.size })
-  })
-
-  socket.on('chat:switch', (payload = {}) => {
-    const user = users.get(socket.id)
-    const roomId = roomIds.has(payload.roomId) ? payload.roomId : null
-    if (!user || !roomId || user.roomId === roomId) return
-
-    const previous = user.roomId
-    socket.leave(previous)
-    rooms.get(previous).typing.delete(user.id)
-    emitRoom(io, previous, 'chat:presence', {
-      people: peopleIn(previous),
-      typing: typingIn(previous),
-      online: users.size,
-    })
-
-    user.roomId = roomId
-    socket.join(roomId)
-    socket.emit('chat:state', {
-      you: publicUser(user),
-      ...roomState(roomId),
-      online: users.size,
-    })
-    emitRoom(io, roomId, 'chat:presence', {
-      people: peopleIn(roomId),
-      typing: typingIn(roomId),
-      online: users.size,
-    })
-  })
-
-  socket.on('chat:message', (payload = {}) => {
-    const user = users.get(socket.id)
-    if (!user) return
-    const text = cleanText(payload.text)
-    if (!text) return
-    if (rateLimited(user)) {
-      socket.emit('chat:error', { message: 'Slow down a little — the room can keep up.' })
+    if (demoById.has(clientId)) {
+      socket.emit('chat:error', { message: 'That name is reserved. Try another one.' })
       return
     }
 
-    rooms.get(user.roomId).typing.delete(user.id)
-    const message = pushMessage(user.roomId, {
+    const existing = users.get(clientId)
+    if (existing?.socketId && existing.socketId !== socket.id) {
+      io.sockets.sockets.get(existing.socketId)?.disconnect(true)
+    }
+
+    const user = {
+      id: clientId,
+      name,
+      color: cleanColor(payload.color),
+      about: 'Available',
+      socketId: socket.id,
+      sentAt: existing?.sentAt ?? [],
+    }
+    users.set(clientId, user)
+    sockets.set(socket.id, clientId)
+    seedStarterChats(user)
+
+    socket.emit('chat:ready', {
+      you: publicPerson({ ...user, online: true }),
+      chats: chatsFor(user.id),
+      contacts: contactsFor(user.id),
+    })
+    broadcastDirectory()
+  })
+
+  socket.on('chat:open', (payload = {}) => {
+    const userId = sockets.get(socket.id)
+    const peerId = cleanId(payload.peerId)
+    const user = userId ? users.get(userId) : null
+    const peer = peerId ? personById(peerId) : null
+    if (!user || !peer || peer.id === user.id) return
+
+    const chat = getChat(user.id, peer.id)
+    chat.reads[user.id] = Date.now()
+    for (const message of chat.messages) {
+      if (message.authorId !== user.id && message.status !== 'read') {
+        message.status = 'read'
+        emitToUser(message.authorId, 'chat:status', {
+          chatId: chat.id,
+          messageId: message.id,
+          status: 'read',
+        })
+      }
+    }
+
+    socket.emit('chat:thread', {
+      chatId: chat.id,
+      peer: publicPerson(peer),
+      messages: chat.messages,
+    })
+    emitToUser(user.id, 'chat:directory', {
+      chats: chatsFor(user.id),
+      contacts: contactsFor(user.id),
+    })
+  })
+
+  socket.on('chat:send', (payload = {}) => {
+    const userId = sockets.get(socket.id)
+    const user = userId ? users.get(userId) : null
+    const peerId = cleanId(payload.peerId)
+    const peer = peerId ? personById(peerId) : null
+    const text = cleanText(payload.text)
+    if (!user || !peer || peer.id === user.id || !text) return
+    if (rateLimited(user)) {
+      socket.emit('chat:error', { message: 'Slow down a little. The chat can keep up.' })
+      return
+    }
+
+    const chat = getChat(user.id, peer.id)
+    typing.delete(typingKey(chat.id, user.id))
+    const delivered = peer.demo || Boolean(users.get(peer.id)?.socketId)
+    const message = pushMessage(chat, {
       id: crypto.randomUUID(),
-      roomId: user.roomId,
-      kind: 'chat',
+      chatId: chat.id,
       authorId: user.id,
-      author: user.name,
-      color: user.color,
       text,
       createdAt: Date.now(),
-      reactions: {},
+      status: delivered ? 'delivered' : 'sent',
     })
-    emitRoom(io, user.roomId, 'chat:message', message)
-    io.emit('chat:activity', { roomId: user.roomId, messageId: message.id })
-    emitRoom(io, user.roomId, 'chat:presence', {
-      people: peopleIn(user.roomId),
-      typing: typingIn(user.roomId),
-      online: users.size,
-    })
+    chat.reads[user.id] = message.createdAt
+
+    emitToUser(user.id, 'chat:message', message)
+    if (!peer.demo) {
+      emitToUser(peer.id, 'chat:message', message)
+      emitToUser(peer.id, 'chat:typing', { chatId: chat.id, peerId: user.id, isTyping: false })
+    }
+    broadcastDirectory()
+
+    if (peer.demo) {
+      const demo = demoById.get(peer.id)
+      const replyText = demo.replies[chat.messages.length % demo.replies.length]
+      setTimeout(() => {
+        if (!users.get(user.id)?.socketId) return
+        const reply = pushMessage(chat, {
+          id: crypto.randomUUID(),
+          chatId: chat.id,
+          authorId: peer.id,
+          text: replyText,
+          createdAt: Date.now(),
+          status: 'delivered',
+        })
+        emitToUser(user.id, 'chat:typing', { chatId: chat.id, peerId: peer.id, isTyping: false })
+        emitToUser(user.id, 'chat:message', reply)
+        broadcastDirectory()
+      }, 1100)
+      emitToUser(user.id, 'chat:typing', { chatId: chat.id, peerId: peer.id, isTyping: true })
+    }
   })
 
   socket.on('chat:typing', (payload = {}) => {
-    const user = users.get(socket.id)
-    if (!user) return
-    const room = rooms.get(user.roomId)
-    if (payload.isTyping) {
-      room.typing.set(user.id, { name: user.name, at: Date.now() })
-    } else {
-      room.typing.delete(user.id)
-    }
-    socket.to(user.roomId).emit('chat:presence', {
-      people: peopleIn(user.roomId),
-      typing: typingIn(user.roomId),
-      online: users.size,
-    })
-  })
-
-  socket.on('chat:react', (payload = {}) => {
-    const user = users.get(socket.id)
-    if (!user) return
-    const emoji = String(payload.emoji ?? '')
-    if (!['✦', '♡', '🔥', '👏', '😂'].includes(emoji)) return
-    const room = rooms.get(user.roomId)
-    const message = room.messages.find((item) => item.id === payload.messageId && item.kind === 'chat')
-    if (!message) return
-
-    const current = new Set(message.reactions[emoji] ?? [])
-    if (current.has(user.id)) current.delete(user.id)
-    else current.add(user.id)
-
-    if (current.size === 0) delete message.reactions[emoji]
-    else message.reactions[emoji] = [...current]
-
-    emitRoom(io, user.roomId, 'chat:react', {
-      messageId: message.id,
-      reactions: message.reactions,
+    const userId = sockets.get(socket.id)
+    const user = userId ? users.get(userId) : null
+    const peerId = cleanId(payload.peerId)
+    if (!user || !peerId || demoById.has(peerId)) return
+    const chat = getChat(user.id, peerId)
+    const key = typingKey(chat.id, user.id)
+    if (payload.isTyping) typing.set(key, Date.now())
+    else typing.delete(key)
+    emitToUser(peerId, 'chat:typing', {
+      chatId: chat.id,
+      peerId: user.id,
+      isTyping: Boolean(payload.isTyping),
     })
   })
 
   socket.on('disconnect', () => {
-    const user = users.get(socket.id)
-    if (!user) return
-    users.delete(socket.id)
-    rooms.get(user.roomId).typing.delete(user.id)
-    emitRoom(io, user.roomId, 'chat:presence', {
-      people: peopleIn(user.roomId),
-      typing: typingIn(user.roomId),
-      online: users.size,
-    })
-    io.emit('chat:online', { online: users.size })
+    const userId = sockets.get(socket.id)
+    sockets.delete(socket.id)
+    if (!userId) return
+    const user = users.get(userId)
+    if (user?.socketId === socket.id) user.socketId = null
+    broadcastDirectory()
   })
 })
 
 setInterval(() => {
-  for (const room of rooms.values()) {
-    const before = room.typing.size
-    typingIn(room.id)
-    if (room.typing.size !== before) {
-      emitRoom(io, room.id, 'chat:presence', {
-        people: peopleIn(room.id),
-        typing: typingIn(room.id),
-        online: users.size,
-      })
-    }
+  const now = Date.now()
+  for (const [key, at] of typing) {
+    if (now - at > TYPING_TTL_MS) typing.delete(key)
   }
 }, 1000)
 

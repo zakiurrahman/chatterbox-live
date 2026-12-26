@@ -1,13 +1,14 @@
-# Chatterbox Live
+# Chatterbox
 
-An immersive live chat room built as a portfolio piece. Pick a name, step into a room, and watch messages, presence, and reactions move in real time.
+A WhatsApp-style live chat website for a portfolio. Enter your name, open a private chat, and watch messages arrive in real time.
 
 ## What it does
 
-- Four rooms with their own tone: The Lobby, Studio Floor, After Hours, and Build Log
-- Live messages over WebSockets
-- Presence, typing indicators, and emoji reactions
-- A cinematic join screen and a layout that collapses cleanly on phones
+- A chat list with search, last messages, unread counts, and timestamps
+- Private one-to-one conversations with typing indicators and read ticks
+- Live messaging between browser tabs
+- Sample contacts so the chat list is ready to try on a first visit
+- A phone layout that switches between the chat list and the open conversation
 
 ## Run it
 
@@ -19,7 +20,7 @@ npm install
 npm run dev
 ```
 
-Then open [http://127.0.0.1:5173](http://127.0.0.1:5173). Open a second tab with another name to see the live conversation.
+Then open [http://127.0.0.1:5173](http://127.0.0.1:5173). Open a second tab with another name to message a real person live.
 
 For a production build:
 
@@ -33,5 +34,5 @@ The production server listens on port `3000` unless `PORT` is set.
 ## Stack
 
 - React and Vite for the interface
-- Express and Socket.IO for the live room server
-- In-memory rooms, so a server restart clears the conversation
+- Express and Socket.IO for live delivery
+- In-memory chats, so a server restart clears the conversation
