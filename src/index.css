@@ -196,11 +196,11 @@ button { cursor: pointer; }
   color: var(--cream);
 }
 
-.side-actions {
+.side-head > .side-actions {
   display: flex;
-  flex-direction: column;
   gap: 6px;
-  flex: none;
+  flex: 1 0 100%;
+  justify-content: flex-end;
 }
 
 .ghost, .back { white-space: nowrap; }
@@ -287,11 +287,20 @@ button { cursor: pointer; }
   padding: 16px;
 }
 
-.side-head { justify-content: space-between; }
+.side-head {
+  flex-wrap: wrap;
+  align-items: flex-start;
+}
 .side-head > div, .thread-head > div { min-width: 0; flex: 1; }
 
 .side-head strong, .thread-head strong, .rows strong { display: block; }
-.side-head small, .thread-head small, .rows small { color: var(--muted); }
+.side-head small, .thread-head small, .rows small {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--muted);
+}
 
 .ghost, .back {
   padding: 8px 12px;
@@ -326,13 +335,6 @@ button { cursor: pointer; }
 
 .rows button:hover, .rows button:focus-visible, .rows button.active {
   background: rgba(255, 255, 255, 0.04);
-}
-
-.rows small {
-  display: block;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
 .rows em {
@@ -455,9 +457,6 @@ button { cursor: pointer; }
 }
 
 @media (max-width: 860px) {
-  .side-head { flex-wrap: wrap; }
-  .side-actions { width: 100%; justify-content: flex-end; }
-
   .app {
     grid-template-columns: 1fr;
     padding: 10px;

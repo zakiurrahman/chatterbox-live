@@ -19,9 +19,10 @@ export function createAccountStore(filePath) {
     return {
       id: account.id,
       username: account.username,
+      email: account.email || '',
       name: account.name,
       color: account.color,
-      about: `@${account.username}`,
+      about: account.email || `@${account.username}`,
       createdAt: account.createdAt,
     }
   }
@@ -30,13 +31,26 @@ export function createAccountStore(filePath) {
     return state.accounts.find((account) => account.username === username) ?? null
   }
 
+  function findByEmail(email) {
+    return state.accounts.find((account) => account.email === email) ?? null
+  }
+
+  function findByLogin(identifier) {
+    return findByUsername(identifier) || findByEmail(identifier)
+  }
+
   function findById(id) {
     return state.accounts.find((account) => account.id === id) ?? null
   }
 
-  function createAccount({ username, name, color, password }) {
+  function createAccount({ username, email, name, color, password }) {
     if (findByUsername(username)) {
       const error = new Error('That username is taken.')
+      error.status = 409
+      throw error
+    }
+    if (findByEmail(email)) {
+      const error = new Error('That email is already registered.')
       error.status = 409
       throw error
     }
@@ -44,6 +58,7 @@ export function createAccountStore(filePath) {
     const account = {
       id: `user-${crypto.randomUUID()}`,
       username,
+      email,
       name,
       color,
       salt,
@@ -55,8 +70,8 @@ export function createAccountStore(filePath) {
     return publicAccount(account)
   }
 
-  function verifyLogin(username, password) {
-    const account = findByUsername(username)
+  function verifyLogin(identifier, password) {
+    const account = findByLogin(identifier)
     if (!account) return null
     const actual = Buffer.from(hashPassword(password, account.salt), 'hex')
     const expected = Buffer.from(account.hash, 'hex')

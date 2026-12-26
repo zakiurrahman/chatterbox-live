@@ -4,8 +4,8 @@ A cinematic live messenger for a portfolio. Create an account, log in, and chat 
 
 ## What it does
 
-- Sign up and log in with a username and password
-- A chat list of real accounts, with search, last messages, unread counts, and timestamps
+- Sign up with a username, email, and password. Log in with the username or email
+- A chat list of real accounts, searchable by name, username, or email
 - Private one-to-one conversations with typing indicators and read ticks
 - Live messaging between signed-in browsers
 - Accounts and chats saved on the server, so a restart keeps them

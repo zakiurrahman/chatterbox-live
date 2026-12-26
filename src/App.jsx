@@ -10,6 +10,15 @@ function initials(name) {
     .join('')
 }
 
+function looksLikeEmail(value) {
+  const email = value.trim()
+  return email.length >= 6 && email.length <= 254 && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)
+}
+
+function personLabel(person) {
+  return person.email || `@${person.username}`
+}
+
 function formatTime(stamp) {
   return new Intl.DateTimeFormat(undefined, {
     hour: 'numeric',
@@ -71,6 +80,7 @@ function Atmosphere() {
 function AuthGate({ palette, connected, booting, error, onLogin, onSignup, onClearError }) {
   const [mode, setMode] = useState('login')
   const [username, setUsername] = useState('')
+  const [email, setEmail] = useState('')
   const [name, setName] = useState('')
   const [password, setPassword] = useState('')
   const [confirm, setConfirm] = useState('')
@@ -84,7 +94,7 @@ function AuthGate({ palette, connected, booting, error, onLogin, onSignup, onCle
   const signingUp = mode === 'signup'
   const ready = connected && !booting
   const canSubmit = signingUp
-    ? username.trim().length >= 3 && name.trim().length >= 2 && password.length >= 8 && confirm.length >= 8
+    ? username.trim().length >= 3 && looksLikeEmail(email) && name.trim().length >= 2 && password.length >= 8 && confirm.length >= 8
     : username.trim().length >= 3 && password.length >= 8
 
   function submit(event) {
@@ -94,7 +104,7 @@ function AuthGate({ palette, connected, booting, error, onLogin, onSignup, onCle
       setLocalError('Passwords do not match.')
       return
     }
-    if (signingUp) onSignup({ username: username.trim(), name: name.trim(), password, color })
+    if (signingUp) onSignup({ username: username.trim(), email: email.trim(), name: name.trim(), password, color })
     else onLogin({ username: username.trim(), password })
   }
 
@@ -125,17 +135,27 @@ function AuthGate({ palette, connected, booting, error, onLogin, onSignup, onCle
           </button>
         </div>
         <form onSubmit={submit}>
-          <label htmlFor="username">Username</label>
+          <label htmlFor="username">{signingUp ? 'Username' : 'Username or email'}</label>
           <input
             id="username"
             autoComplete="username"
-            maxLength={20}
-            placeholder="yourname"
+            maxLength={signingUp ? 20 : 254}
+            placeholder={signingUp ? 'yourname' : 'yourname or email'}
             value={username}
             onChange={(event) => setUsername(event.target.value)}
           />
           {signingUp ? (
             <>
+              <label htmlFor="email">Email</label>
+              <input
+                id="email"
+                type="email"
+                autoComplete="email"
+                maxLength={254}
+                placeholder="you@example.com"
+                value={email}
+                onChange={(event) => setEmail(event.target.value)}
+              />
               <label htmlFor="display-name">Display name</label>
               <input
                 id="display-name"
@@ -189,7 +209,7 @@ function AuthGate({ palette, connected, booting, error, onLogin, onSignup, onCle
         </form>
         <p className="hint">
           {signingUp
-            ? 'Usernames use letters, numbers, or underscores.'
+            ? 'Use a unique email and username so people can find you.'
             : 'New here? Switch to Sign up and create your account.'}
         </p>
       </section>
@@ -200,10 +220,10 @@ function AuthGate({ palette, connected, booting, error, onLogin, onSignup, onCle
 function ChatList({ you, chats, contacts, query, activePeerId, onQuery, onOpen, onNew, onLogout, composing }) {
   const needle = query.toLowerCase()
   const filteredChats = chats.filter((chat) =>
-    `${chat.peer.name} ${chat.peer.username}`.toLowerCase().includes(needle),
+    `${chat.peer.name} ${chat.peer.username} ${chat.peer.email || ''}`.toLowerCase().includes(needle),
   )
   const filteredContacts = contacts.filter(
-    (person) => person.id !== you.id && `${person.name} ${person.username}`.toLowerCase().includes(needle),
+    (person) => person.id !== you.id && `${person.name} ${person.username} ${person.email || ''}`.toLowerCase().includes(needle),
   )
 
   return (
@@ -212,7 +232,7 @@ function ChatList({ you, chats, contacts, query, activePeerId, onQuery, onOpen, 
         <Avatar name={you.name} color={you.color} />
         <div>
           <strong>{you.name}</strong>
-          <small>@{you.username}</small>
+          <small title={personLabel(you)}>{personLabel(you)}</small>
         </div>
         <div className="side-actions">
           <button type="button" className="ghost" onClick={onNew} aria-label="New chat">
@@ -228,7 +248,7 @@ function ChatList({ you, chats, contacts, query, activePeerId, onQuery, onOpen, 
         <input
           value={query}
           onChange={(event) => onQuery(event.target.value)}
-          placeholder="Search or start a new chat"
+          placeholder="Search name, username, or email"
         />
       </label>
       <div className="chat-scroll">
@@ -241,14 +261,17 @@ function ChatList({ you, chats, contacts, query, activePeerId, onQuery, onOpen, 
                     <Avatar name={person.name} color={person.color} />
                     <span>
                       <strong>{person.name}</strong>
-                      <small>{person.online ? `@${person.username} · online` : `@${person.username} · offline`}</small>
+                      <small title={personLabel(person)}>
+                        {personLabel(person)}
+                        {person.online ? ' · online' : ' · offline'}
+                      </small>
                     </span>
                   </button>
                 </li>
               ))}
             </ul>
           ) : (
-            <p className="empty-list">No other accounts yet. Ask someone to sign up, then start a chat.</p>
+            <p className="empty-list">{query ? 'No matching accounts.' : 'No other accounts yet. Ask someone to sign up, then start a chat.'}</p>
           )
         ) : filteredChats.length ? (
           <ul className="rows">
@@ -276,7 +299,7 @@ function ChatList({ you, chats, contacts, query, activePeerId, onQuery, onOpen, 
             ))}
           </ul>
         ) : (
-          <p className="empty-list">No chats yet. Start a new chat to message a signed-in account.</p>
+          <p className="empty-list">{query ? 'No matching chats.' : 'No chats yet. Start a new chat to message a signed-in account.'}</p>
         )}
       </div>
     </aside>
@@ -380,7 +403,7 @@ function Thread({ chat }) {
         <Avatar name={chat.peer.name} color={chat.peer.color} />
         <div>
           <strong>{chat.peer.name}</strong>
-          <small>{chat.typingLabel || (chat.peer.online ? 'online' : 'offline')}</small>
+          <small title={personLabel(chat.peer)}>{chat.typingLabel || `${personLabel(chat.peer)} · ${chat.peer.online ? 'online' : 'offline'}`}</small>
         </div>
       </header>
       <div className="messages" ref={scroller}>
