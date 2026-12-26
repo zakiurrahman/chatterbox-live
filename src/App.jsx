@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { loadProfile, useChat } from './hooks/useChat.js'
+import { useChat } from './hooks/useChat.js'
 
 function initials(name) {
   return name
@@ -68,73 +68,142 @@ function Atmosphere() {
   )
 }
 
-function Welcome({ palette, connected, error, onJoin }) {
-  const saved = loadProfile()
-  const [name, setName] = useState(saved?.name ?? '')
-  const [color, setColor] = useState(saved?.color ?? palette[0] ?? '#e2b56a')
+function AuthGate({ palette, connected, booting, error, onLogin, onSignup, onClearError }) {
+  const [mode, setMode] = useState('login')
+  const [username, setUsername] = useState('')
+  const [name, setName] = useState('')
+  const [password, setPassword] = useState('')
+  const [confirm, setConfirm] = useState('')
+  const [color, setColor] = useState(palette[0] ?? '#e2b56a')
+  const [localError, setLocalError] = useState('')
 
   useEffect(() => {
     if (palette.length && !palette.includes(color)) setColor(palette[0])
   }, [palette, color])
 
+  const signingUp = mode === 'signup'
+  const ready = connected && !booting
+  const canSubmit = signingUp
+    ? username.trim().length >= 3 && name.trim().length >= 2 && password.length >= 8 && confirm.length >= 8
+    : username.trim().length >= 3 && password.length >= 8
+
   function submit(event) {
     event.preventDefault()
-    onJoin({ name: name.trim(), color })
+    setLocalError('')
+    if (signingUp && password !== confirm) {
+      setLocalError('Passwords do not match.')
+      return
+    }
+    if (signingUp) onSignup({ username: username.trim(), name: name.trim(), password, color })
+    else onLogin({ username: username.trim(), password })
   }
 
   return (
     <main className="join">
-      <section className="join-card">
+      <section className={`join-card ${signingUp ? 'signup' : ''}`}>
         <div className="join-copy">
           <p className="eyebrow">
-            <span className={`live-dot ${connected ? 'on' : ''}`} />
-            {connected ? 'Chats are open' : 'Connecting'}
+            <span className={`live-dot ${ready ? 'on' : ''}`} />
+            {ready ? 'Accounts are open' : 'Connecting'}
           </p>
           <h1>
             Chatterbox
             <em>Live</em>
           </h1>
           <p className="lede">
-            A late-night messenger for private conversations. Pick a name, choose a color, and start chatting.
+            {signingUp
+              ? 'Create an account so people know they are talking to you.'
+              : 'Log in to your account and pick up your private chats.'}
           </p>
         </div>
+        <div className="auth-switch" role="tablist" aria-label="Account">
+          <button type="button" role="tab" aria-selected={!signingUp} className={!signingUp ? 'selected' : ''} onClick={() => { setMode('login'); setLocalError(''); onClearError() }}>
+            Log in
+          </button>
+          <button type="button" role="tab" aria-selected={signingUp} className={signingUp ? 'selected' : ''} onClick={() => { setMode('signup'); setLocalError(''); onClearError() }}>
+            Sign up
+          </button>
+        </div>
         <form onSubmit={submit}>
-          <label htmlFor="display-name">What should people call you?</label>
+          <label htmlFor="username">Username</label>
           <input
-            id="display-name"
-            maxLength={24}
-            placeholder="Your name"
-            value={name}
-            onChange={(event) => setName(event.target.value)}
+            id="username"
+            autoComplete="username"
+            maxLength={20}
+            placeholder="yourname"
+            value={username}
+            onChange={(event) => setUsername(event.target.value)}
           />
-          <div className="swatches" role="group" aria-label="Profile color">
-            {(palette.length ? palette : ['#e2b56a']).map((swatch) => (
-              <button
-                key={swatch}
-                type="button"
-                className={color === swatch ? 'selected' : ''}
-                style={{ background: swatch }}
-                aria-label={`Use color ${swatch}`}
-                aria-pressed={color === swatch}
-                onClick={() => setColor(swatch)}
+          {signingUp ? (
+            <>
+              <label htmlFor="display-name">Display name</label>
+              <input
+                id="display-name"
+                autoComplete="nickname"
+                maxLength={24}
+                placeholder="What people will see"
+                value={name}
+                onChange={(event) => setName(event.target.value)}
               />
-            ))}
-          </div>
-          {error ? <p className="form-error">{error}</p> : null}
-          <button className="enter" type="submit" disabled={!connected || name.trim().length < 2}>
-            {connected ? 'Start chatting' : 'Connecting…'}
+            </>
+          ) : null}
+          <label htmlFor="password">Password</label>
+          <input
+            id="password"
+            type="password"
+            autoComplete={signingUp ? 'new-password' : 'current-password'}
+            placeholder="At least 8 characters"
+            value={password}
+            onChange={(event) => setPassword(event.target.value)}
+          />
+          {signingUp ? (
+            <>
+              <label htmlFor="confirm-password">Confirm password</label>
+              <input
+                id="confirm-password"
+                type="password"
+                autoComplete="new-password"
+                placeholder="Repeat your password"
+                value={confirm}
+                onChange={(event) => setConfirm(event.target.value)}
+              />
+              <div className="swatches" role="group" aria-label="Profile color">
+                {(palette.length ? palette : ['#e2b56a']).map((swatch) => (
+                  <button
+                    key={swatch}
+                    type="button"
+                    className={color === swatch ? 'selected' : ''}
+                    style={{ background: swatch }}
+                    aria-label={`Use color ${swatch}`}
+                    aria-pressed={color === swatch}
+                    onClick={() => setColor(swatch)}
+                  />
+                ))}
+              </div>
+            </>
+          ) : null}
+          {localError || error ? <p className="form-error">{localError || error}</p> : null}
+          <button className="enter" type="submit" disabled={!ready || !canSubmit}>
+            {!ready ? 'Connecting…' : signingUp ? 'Create account' : 'Log in'}
           </button>
         </form>
-        <p className="hint">Open a second tab with another name to try a live conversation.</p>
+        <p className="hint">
+          {signingUp
+            ? 'Usernames use letters, numbers, or underscores.'
+            : 'New here? Switch to Sign up and create your account.'}
+        </p>
       </section>
     </main>
   )
 }
 
-function ChatList({ you, chats, contacts, query, activePeerId, onQuery, onOpen, onNew, composing }) {
-  const filteredChats = chats.filter((chat) => chat.peer.name.toLowerCase().includes(query.toLowerCase()))
+function ChatList({ you, chats, contacts, query, activePeerId, onQuery, onOpen, onNew, onLogout, composing }) {
+  const needle = query.toLowerCase()
+  const filteredChats = chats.filter((chat) =>
+    `${chat.peer.name} ${chat.peer.username}`.toLowerCase().includes(needle),
+  )
   const filteredContacts = contacts.filter(
-    (person) => person.id !== you.id && person.name.toLowerCase().includes(query.toLowerCase()),
+    (person) => person.id !== you.id && `${person.name} ${person.username}`.toLowerCase().includes(needle),
   )
 
   return (
@@ -143,11 +212,16 @@ function ChatList({ you, chats, contacts, query, activePeerId, onQuery, onOpen, 
         <Avatar name={you.name} color={you.color} />
         <div>
           <strong>{you.name}</strong>
-          <small>Chats</small>
+          <small>@{you.username}</small>
         </div>
-        <button type="button" className="ghost" onClick={onNew} aria-label="New chat">
-          New chat
-        </button>
+        <div className="side-actions">
+          <button type="button" className="ghost" onClick={onNew} aria-label="New chat">
+            New chat
+          </button>
+          <button type="button" className="ghost" onClick={onLogout}>
+            Log out
+          </button>
+        </div>
       </header>
       <label className="search">
         <span className="sr-only">Search chats</span>
@@ -159,19 +233,23 @@ function ChatList({ you, chats, contacts, query, activePeerId, onQuery, onOpen, 
       </label>
       <div className="chat-scroll">
         {composing ? (
-          <ul className="rows">
-            {filteredContacts.map((person) => (
-              <li key={person.id}>
-                <button type="button" onClick={() => onOpen(person.id)}>
-                  <Avatar name={person.name} color={person.color} />
-                  <span>
-                    <strong>{person.name}</strong>
-                    <small>{person.online ? person.about || 'online' : 'offline'}</small>
-                  </span>
-                </button>
-              </li>
-            ))}
-          </ul>
+          filteredContacts.length ? (
+            <ul className="rows">
+              {filteredContacts.map((person) => (
+                <li key={person.id}>
+                  <button type="button" onClick={() => onOpen(person.id)}>
+                    <Avatar name={person.name} color={person.color} />
+                    <span>
+                      <strong>{person.name}</strong>
+                      <small>{person.online ? `@${person.username} · online` : `@${person.username} · offline`}</small>
+                    </span>
+                  </button>
+                </li>
+              ))}
+            </ul>
+          ) : (
+            <p className="empty-list">No other accounts yet. Ask someone to sign up, then start a chat.</p>
+          )
         ) : filteredChats.length ? (
           <ul className="rows">
             {filteredChats.map((chat) => (
@@ -198,7 +276,7 @@ function ChatList({ you, chats, contacts, query, activePeerId, onQuery, onOpen, 
             ))}
           </ul>
         ) : (
-          <p className="empty-list">No chats yet. Start a new chat to message someone.</p>
+          <p className="empty-list">No chats yet. Start a new chat to message a signed-in account.</p>
         )}
       </div>
     </aside>
@@ -357,6 +435,7 @@ function Messenger({ chat }) {
         activePeerId={chat.peer?.id}
         onOpen={open}
         onNew={() => setComposing((value) => !value)}
+        onLogout={chat.logout}
         composing={composing}
       />
       <Thread chat={chat} />
@@ -372,11 +451,14 @@ export default function App() {
       {chat.you ? (
         <Messenger chat={chat} />
       ) : (
-        <Welcome
+        <AuthGate
           palette={chat.palette}
           connected={chat.connected}
+          booting={chat.booting}
           error={chat.error}
-          onJoin={chat.join}
+          onLogin={chat.login}
+          onSignup={chat.signup}
+          onClearError={chat.clearError}
         />
       )}
     </>

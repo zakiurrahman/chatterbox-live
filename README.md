@@ -1,13 +1,14 @@
 # Chatterbox
 
-A cinematic live messenger for a portfolio. Enter your name, open a private chat, and watch messages arrive in real time.
+A cinematic live messenger for a portfolio. Create an account, log in, and chat privately with other signed-up people.
 
 ## What it does
 
-- A chat list with search, last messages, unread counts, and timestamps
+- Sign up and log in with a username and password
+- A chat list of real accounts, with search, last messages, unread counts, and timestamps
 - Private one-to-one conversations with typing indicators and read ticks
-- Live messaging between browser tabs
-- Sample contacts so the chat list is ready to try on a first visit
+- Live messaging between signed-in browsers
+- Accounts and chats saved on the server, so a restart keeps them
 - A phone layout that switches between the chat list and the open conversation
 
 ## Run it
@@ -20,7 +21,7 @@ npm install
 npm run dev
 ```
 
-Then open [http://127.0.0.1:5173](http://127.0.0.1:5173). Open a second tab with another name to message a real person live.
+Then open [http://127.0.0.1:5173](http://127.0.0.1:5173). Create one account, then open a second browser or private window and create another account to message that person live.
 
 For a production build:
 
@@ -35,4 +36,5 @@ The production server listens on port `3000` unless `PORT` is set.
 
 - React and Vite for the interface
 - Express and Socket.IO for live delivery
-- In-memory chats, so a server restart clears the conversation
+- Account passwords stored as salted hashes
+- Accounts, sessions, and chats saved in `data/chatterbox.json`
